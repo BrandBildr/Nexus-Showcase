@@ -472,17 +472,39 @@
     if (f.type === 'checkbox') return 'Tick the box to agree to us storing your details.';
     return 'Fill in the highlighted fields to continue.';
   };
+  // Sends a form to Netlify. Returns 'ok', 'ok-nofile' (details sent, CV didn't) or false.
+  const post = (body, headers, ms = 45000) => {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
+    return fetch('/', { method: 'POST', body, headers, signal: ctl.signal }).finally(() => clearTimeout(t));
+  };
+  const urlencoded = fd => {
+    const u = new URLSearchParams();
+    for (const [k, v] of fd.entries()) if (typeof v === 'string') u.append(k, v);
+    return u.toString();
+  };
   const submitForm = async (form, multipart) => {
-    let ok = false;
+    if (isLocal) return 'ok'; // local previews have no form handler
+    const fd = new FormData(form);
+    // An empty file field makes some phones (Safari) fail the whole request, so drop it
+    const cv = fd.get('cv');
+    const hasFile = cv instanceof File && cv.size > 0;
+    if (!hasFile) fd.delete('cv');
     try {
-      const fd = new FormData(form);
-      const res = multipart
-        ? await fetch(form.getAttribute('action') || '/', { method: 'POST', body: fd })
-        : await fetch(form.getAttribute('action') || '/', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fd).toString() });
-      ok = res.ok;
-    } catch (_) { ok = false; }
-    // Local previews have no form handler, so show the success state there
-    return ok || isLocal;
+      const res = (multipart && hasFile)
+        ? await post(fd)
+        : await post(urlencoded(fd), { 'Content-Type': 'application/x-www-form-urlencoded' });
+      if (res.ok) return 'ok';
+    } catch (_) {}
+    // If the upload failed, still get the person's details through without the file
+    if (hasFile) {
+      try {
+        fd.delete('cv');
+        fd.set('message', (fd.get('message') || '') + '\n\n[CV upload failed: ' + cv.name + '. Ask them to email it.]');
+        const res = await post(urlencoded(fd), { 'Content-Type': 'application/x-www-form-urlencoded' });
+        if (res.ok) return 'ok-nofile';
+      } catch (_) {}
+    }
+    return false;
   };
 
   /* ---------- enquiry form ---------- */
@@ -620,8 +642,13 @@
       submit.disabled = true; submit.textContent = 'Sending…';
       const ok = await submitForm(reg, true);
       submit.disabled = false; submit.textContent = 'Submit registration';
-      if (!ok) { err.textContent = "Your registration didn't send. Try again, or email your CV to nick@nexusrg.co.uk."; err.hidden = false; return; }
+      if (!ok) { err.innerHTML = 'Your registration didn\'t send. Check your connection and try again, or email your CV to <a href="mailto:nick@nexusrg.co.uk">nick@nexusrg.co.uk</a>.'; err.hidden = false; return; }
       reg.hidden = true;
+      if (ok === 'ok-nofile') {
+        const n = document.createElement('p'); n.className = 'sent__note';
+        n.innerHTML = 'Your details came through, but your CV didn\'t upload. Please email it to <a href="mailto:nick@nexusrg.co.uk">nick@nexusrg.co.uk</a>.';
+        $('.sent', card).appendChild(n);
+      }
       $$('.reg-progress li').forEach(c => { c.classList.remove('is-active'); c.classList.add('is-done'); });
       const sent = $('.sent', card);
       sent.hidden = false; sent.focus();
