@@ -604,6 +604,7 @@
       if (!$('.is-invalid', reg)) err.hidden = true;
     });
     reg.addEventListener('change', e => {
+      if (e.target.type === 'file') return; // the CV picker manages its own message
       const w = e.target.closest('.is-invalid');
       if (w) w.classList.remove('is-invalid');
       if (!$('.is-invalid', reg)) err.hidden = true;
